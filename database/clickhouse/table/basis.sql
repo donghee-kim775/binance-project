@@ -1,6 +1,11 @@
 -- basis 이력 테이블 (Insight 1 대시보드의 30분 그래프 · ±2σ 밴드 · 과열 점 · 지연 p50).
 -- 설계: Insights/1.spot_futures_basis/1_2_delivery_guarantee.md 4.3 (at-least-once + 멱등 테이블)
 --
+-- 넣는 경로는 둘 중 하나 (같은 변환 SQL, 같은 멱등 키):
+--   A. 아래 2 · 3번 Kafka 엔진 (ClickHouse 안에서 읽음)
+--   B. Flink job consumer/sink/insight_1/flink-clickhouse (INSERT … SELECT FROM input(). 3번 SELECT와 같은 식)
+--   B만 쓸 때는 1번만 만들고 2 · 3번은 만들지 않는다
+--
 -- binance.analytics.crypto.basis (kstreams-basis가 exactly-once로 씀, 심볼당 초당 1건)
 --   → basis_queue (Kafka 엔진, 메시지를 JSON 문자열 그대로 읽는다. librdkafka 기본값 read_committed라 커밋된 것만 본다)
 --   → basis_mv   (JSON을 컬럼으로 푼다)
@@ -56,6 +61,7 @@ SETTINGS kafka_broker_list = 'binance-cluster-kafka-bootstrap.binancekafka.svc:9
          kafka_num_consumers = 1;
 
 -- 3. 큐 → 저장 테이블. message는 BasisSignal JSON 한 건이다 (Basis 필드 + 통계 필드가 한 단계로 펼쳐져 있다)
+--    이 SELECT를 바꾸면 flink-clickhouse ClickHouseBasisWriter.INSERT_SQL도 같이 바꾼다
 CREATE MATERIALIZED VIEW IF NOT EXISTS binance.basis_mv TO binance.basis AS
 SELECT
     JSONExtractString(message, 'symbol')                                         AS symbol,

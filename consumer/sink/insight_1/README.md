@@ -5,7 +5,8 @@ Insight 1(Spot–Futures basis) 결과를 **Kafka 밖**으로 내보내는 consu
 | 폴더 | 읽는 토픽 | 쓰는 곳 | 멱등 키 | 대시보드 |
 | --- | --- | --- | --- | --- |
 | [flink-redis/](flink-redis/) (Flink) | `binance.analytics.crypto.basis` | Redis (최신값 + Pub/Sub) | `event_time`이 더 클 때만 갱신 (Lua) | 지금 상태 표 · KPI · 실시간 push |
-| [clickhouse-kafka-engine/](clickhouse-kafka-engine/) (DDL) | `binance.analytics.crypto.basis` | ClickHouse `ReplacingMergeTree` | `ORDER BY (symbol, event_time)` | 30분 그래프 · 지연 p50 |
+| [flink-clickhouse/](flink-clickhouse/) (Flink) | `binance.analytics.crypto.basis` | ClickHouse `ReplacingMergeTree` (500건 · 1초 묶음 INSERT) | `ORDER BY (symbol, event_time)` | 30분 그래프 · 지연 p50 |
+| [clickhouse-kafka-engine/](clickhouse-kafka-engine/) (DDL) | `binance.analytics.crypto.basis` | ClickHouse `ReplacingMergeTree` | `ORDER BY (symbol, event_time)` | flink-clickhouse와 같은 일 (둘 중 하나만) |
 | alert notifier (나중에) | `binance.analytics.crypto.basis.alert` | Slack 등 | `SET alert:{symbol}:{event_time} NX` | 과열 알림 |
 
 - 모두 `read_committed`로 읽고, 쓴 뒤 offset을 커밋한다 (at-least-once). 중복은 멱등 키로 흡수한다.

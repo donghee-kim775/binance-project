@@ -1,5 +1,7 @@
 # clickhouse-kafka-engine
 
+> **코드가 없는 sink다.** ClickHouse 안의 테이블 · Materialized View(SQL)가 전부다. 같은 일을 Flink로 하는 [flink-clickhouse](../flink-clickhouse/)가 있고, 둘 중 하나만 돌린다 (그쪽 README "Kafka 엔진과의 관계").
+
 `binance.analytics.crypto.basis`를 ClickHouse **Kafka Engine**으로 읽어 이력 테이블에 쌓는다. 앱을 따로 띄우지 않고 ClickHouse 안의 테이블 · Materialized View(DDL)로 만든다.
 
 | 항목 | 값 |
