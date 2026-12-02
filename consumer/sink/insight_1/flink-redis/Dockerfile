@@ -1,7 +1,7 @@
 # Flink serving sink 이미지 (analytics basis → Redis). Flink Operator가 이 이미지로 JobManager · TaskManager pod를 띄운다.
 #
 # 빌드 (consumer/sink/insight_1/flink-redis/ 에서):
-#   docker build -t kimdonghee125/flink-redis:0.0.1 .
+#   docker build -t kimdonghee125/flink-redis:0.0.2 .
 
 # ── 1. build ─────────────────────────────────────────────
 FROM eclipse-temurin:17-jdk AS build

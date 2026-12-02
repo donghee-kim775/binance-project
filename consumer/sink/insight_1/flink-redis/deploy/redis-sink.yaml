@@ -1,7 +1,7 @@
 # Flink serving sink — analytics basis → Redis 최신값 + Pub/Sub (consumer/sink/insight_1/flink-redis/README.md)
 # Flink Operator가 이 리소스를 보고 JobManager · TaskManager pod를 띄우고 job을 제출한다.
-#   docker build -t kimdonghee125/flink-redis:0.0.1 .          (consumer/sink/insight_1/flink-redis/ 에서)
-#   docker push kimdonghee125/flink-redis:0.0.1
+#   docker build -t kimdonghee125/flink-redis:0.0.2 .          (consumer/sink/insight_1/flink-redis/ 에서)
+#   docker push kimdonghee125/flink-redis:0.0.2
 #   kubectl apply -f Infra/Redis/redis.yaml                   (저장소 루트에서, Redis가 먼저 있어야 한다)
 #   kubectl apply -f deploy/redis-sink.yaml
 #
@@ -12,7 +12,7 @@ metadata:
   name: flink-basis-redis
   namespace: binance-processing
 spec:
-  image: kimdonghee125/flink-redis:0.0.1
+  image: kimdonghee125/flink-redis:0.0.2
   imagePullPolicy: IfNotPresent   # Docker Hub(kimdonghee125)에서 받는다. 태그를 올려서 배포한다
   flinkVersion: v2_2
   serviceAccount: flink

@@ -28,6 +28,7 @@ public class ClickHouseBasisSink implements Sink<BasisRow> {
     }
 
     // [호출] Flink 런타임 — subtask가 시작될 때 한 번 (TaskManager에서)
+    // ㄴ
     @Override
     public SinkWriter<BasisRow> createWriter(WriterInitContext context) {
         return new ClickHouseBasisWriter(clickHouseUrl, user, password,

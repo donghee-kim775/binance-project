@@ -6,7 +6,8 @@ package com.consumer.redis.basis.model;
  */
 public record BasisUpdate(
         String symbol,      // BTCUSDT
-        long eventTime,     // 1788098181003  markPrice E. Redis 멱등 키 (더 클 때만 갱신)
+        long eventTime,     // 1788098181003  markPrice E. 1차 비교 (더 새 이벤트면 갱신)
+        long basisTime,     // 1788098181150  kstreams-basis가 계산한 시각. 2차 비교 (같은 이벤트를 다시 계산했으면 갱신)
         String json         // {"symbol":"BTCUSDT", ..., "status":"normal", ...}  BasisSignal JSON 원문
 ) {
 }

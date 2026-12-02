@@ -22,7 +22,7 @@ kubectl exec -n binance-storage deploy/redis -- redis-cli ping   # PONG
 
 | 키 | 타입 | 쓰는 곳 | 읽는 곳 |
 | --- | --- | --- | --- |
-| `latest:usdm:<심볼>:basis` | hash `{event_time, json}` | [flink-redis](../../consumer/sink/insight_1/flink-redis/) | [basis 대시보드](../../Insights/1.spot_futures_basis/1_3_dashboard/) 접속 직후 snapshot |
+| `latest:usdm:<심볼>:basis` | hash `{event_time, basis_time, json}` | [flink-redis](../../consumer/sink/insight_1/flink-redis/) | [basis 대시보드](../../Insights/1.spot_futures_basis/1_3_dashboard/) 접속 직후 snapshot |
 | `latest:usdm:basis:symbols` | set | flink-redis | 대시보드 (심볼 목록. `KEYS`로 찾지 않으려고 따로 둔다) |
 | `pubsub:usdm:basis` | Pub/Sub 채널 | flink-redis (Lua 안에서 `PUBLISH`) | 대시보드 (WebSocket push) |
 

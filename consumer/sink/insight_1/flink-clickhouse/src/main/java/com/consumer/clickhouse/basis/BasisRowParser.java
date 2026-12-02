@@ -46,6 +46,9 @@ class BasisRowParser extends ProcessFunction<String, BasisRow> {
             // 2. 테이블에 넣을 필드가 다 있어야 한다
             if (!validate(basis, basisJson)) {
                 broken.inc();
+
+                // [이후 추가..?] DLQ -> Replay 지점으로 놔둔다. 가능성
+
                 return;
             }
 
@@ -62,12 +65,14 @@ class BasisRowParser extends ProcessFunction<String, BasisRow> {
 
     // 문자열 필드 · 숫자 필드 · alert_started(bool)가 모두 있어야 한다. 없으면 로그를 남기고 false
     private static boolean validate(JsonNode basis, String basisJson) {
+        // 문자열 필드 검증
         for (String field : TEXT_FIELDS) {
             if (!basis.path(field).isTextual()) {
                 log.warn("[clickhouse] skip basis: no text field {} — {}", field, Logs.truncate(basisJson));
                 return false;
             }
         }
+        // 숫자열 필드 검증
         for (String field : NUMBER_FIELDS) {
             if (!basis.path(field).isNumber()) {
                 log.warn("[clickhouse] skip basis: no number field {} — {}", field, Logs.truncate(basisJson));

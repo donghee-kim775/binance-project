@@ -45,6 +45,8 @@ class ClickHouseBasisWriter implements SinkWriter<BasisRow> {
     static final long FLUSH_INTERVAL_MS = 1_000;    // 덜 모여도 1초마다 넣는다 (평소 초당 수 건이라 대부분 이쪽)
 
     // basis_mv와 같은 변환 (database/clickhouse/table/basis.sql 3번). message = BasisSignal JSON 한 줄
+    // FROM input('message String') : ClickHouse 의 테이블 함수
+    // FORMAT JSONAsString : Writer 는 버퍼에 모은 원본 JSON을 줄바꿈으로 이어서 HTTP POST 본문으로 보냄
     static final String INSERT_SQL = """
             INSERT INTO binance.basis
             SELECT
@@ -82,19 +84,33 @@ class ClickHouseBasisWriter implements SinkWriter<BasisRow> {
                           ProcessingTimeService timerService, SinkWriterMetricGroup metricGroup) {
         String query = URLEncoder.encode(INSERT_SQL, StandardCharsets.UTF_8);
         this.insertUri = URI.create(clickHouseUrl + "/?query=" + query);
-        this.authHeader = "Basic " + Base64.getEncoder()
-                .encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
+        // <인증방식> : "Basic"        =>          ID:PW
+        // <값> : "user:password"
+        this.authHeader = "Basic " + 
+                Base64.getEncoder()
+                .encodeToString((user + ":" + password)
+                .getBytes(StandardCharsets.UTF_8));
         this.timerService = timerService;
+
+        // Flink UI : Metric - subtask 별 집계
         this.inserted = metricGroup.counter("clickhouseInserted");
         this.batches = metricGroup.counter("clickhouseBatches");
+
+        // ProcessingTimeService : 1초마다, insert 진행
         scheduleFlush();
+
         log.info("[clickhouse] writer started {} as {}", clickHouseUrl, user);
     }
 
     // [호출] Flink 런타임 — BasisRowParser가 낸 레코드마다
+    // buffer ex)
+    // [`{"symbol" : "BTCUSDT"}`,
+    //  `{"symbol" : "BTCUSDT"}`, ...]
     @Override
     public void write(BasisRow row, Context context) throws IOException, InterruptedException {
-        buffer.add(row.json());
+        buffer.add(row.json()); // buffer 에 record 추가
+
+        // buffer size가 다 찼는가?
         if (buffer.size() >= MAX_BATCH_ROWS) {
             insertBuffer();
         }
@@ -109,7 +125,8 @@ class ClickHouseBasisWriter implements SinkWriter<BasisRow> {
     // 1초 뒤에 buffer를 넣고, 다시 1초 뒤를 예약한다
     private void scheduleFlush() {
         long nextTime = timerService.getCurrentProcessingTime() + FLUSH_INTERVAL_MS;
-        timerService.registerTimer(nextTime, time -> {   // = ProcessingTimeCallback.onProcessingTime  [스레드] 태스크 스레드(mailbox)
+
+        timerService.registerTimer(nextTime, ignored -> {   // ignored 는 람다안에서 아무것도 안쓰임.
             insertBuffer();
             scheduleFlush();
         });
@@ -117,22 +134,34 @@ class ClickHouseBasisWriter implements SinkWriter<BasisRow> {
 
     // buffer를 한 번의 INSERT로 넣고 비운다. 실패하면 예외 → job 재시작 → 마지막 체크포인트부터 다시 (멱등이라 안전)
     private void insertBuffer() throws IOException, InterruptedException {
+        // Buffer 안에 데이터가 있는가?
         if (buffer.isEmpty()) {
             return;
         }
-        String body = String.join("\n", buffer);
+        
+        // query HTTP POST request
+        String body = String.join("\n", buffer); // '{...BTC}\n{...ETH}\n{...SOL}'
         HttpRequest request = HttpRequest.newBuilder(insertUri)
                 .header("Authorization", authHeader)
                 .timeout(Duration.ofSeconds(30))
                 .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                 .build();
+        
         HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200) {
+        
+        if (response.statusCode() != 200) {    
+            // [추가] 데이터 문제만 골라 DLQ로 보내고 job은 계속
+
+            // 마지막 checkpoint부터 다시 읽음.
             throw new IOException("[clickhouse] insert failed " + response.statusCode() + ": "
                     + Logs.truncate(response.body()));
         }
+        
+        // metric 집계
         inserted.inc(buffer.size());
         batches.inc();
+
+        // buffer 비우기
         buffer.clear();
     }
 

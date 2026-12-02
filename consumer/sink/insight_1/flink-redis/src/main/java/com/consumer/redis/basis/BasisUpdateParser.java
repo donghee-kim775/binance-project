@@ -12,7 +12,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
- * analytics basis JSON → BasisUpdate (symbol, event_time, 원문). 깨진 메시지는 경고 후 버린다.
+ * analytics basis JSON → BasisUpdate (symbol, event_time, basis_time, 원문). 깨진 메시지는 경고 후 버린다.
  * 예외를 던지면 job이 재시작되고, 다시 떠도 같은 메시지에서 또 실패하기 때문이다 (poison pill).
  */
 class BasisUpdateParser extends ProcessFunction<String, BasisUpdate> {
@@ -33,10 +33,10 @@ class BasisUpdateParser extends ProcessFunction<String, BasisUpdate> {
     @Override
     public void processElement(String basisJson, Context ctx, Collector<BasisUpdate> out) {
         try {
-            // 1. JSON 파싱 (필요한 두 필드만 본다. 나머지는 원문 그대로 넘긴다)
+            // 1. JSON 파싱 (비교에 쓰는 세 필드만 본다. 나머지는 원문 그대로 넘긴다)
             JsonNode basis = mapper.readTree(basisJson);
 
-            // 2. 심볼 · event_time이 없으면 버린다
+            // 2. 심볼 · event_time · basis_time이 없으면 버린다
             if (!validate(basis, basisJson)) {
                 broken.inc();
                 return;
@@ -45,6 +45,7 @@ class BasisUpdateParser extends ProcessFunction<String, BasisUpdate> {
             BasisUpdate update = new BasisUpdate(
                     basis.get("symbol").asText(),       // BTCUSDT
                     basis.get("event_time").asLong(),   // 1788098181003
+                    basis.get("basis_time").asLong(),   // 1788098181150
                     basisJson);                         // 원문
             out.collect(update);   // [다음] RedisLatestWriter.write
         } catch (Exception error) {
@@ -53,10 +54,11 @@ class BasisUpdateParser extends ProcessFunction<String, BasisUpdate> {
         }
     }
 
-    // 심볼(키 이름)과 event_time(멱등 비교)이 있어야 Redis에 쓸 수 있다. 없으면 로그를 남기고 false
+    // 심볼(키 이름)과 event_time · basis_time(비교 순서)이 있어야 Redis에 쓸 수 있다. 없으면 로그를 남기고 false
     private static boolean validate(JsonNode basis, String basisJson) {
-        if (!basis.path("symbol").isTextual() || !basis.path("event_time").canConvertToLong()) {
-            log.warn("[redis] skip basis: no symbol or event_time — {}", Logs.truncate(basisJson));
+        if (!basis.path("symbol").isTextual() || !basis.path("event_time").canConvertToLong()
+                || !basis.path("basis_time").canConvertToLong()) {
+            log.warn("[redis] skip basis: no symbol, event_time or basis_time — {}", Logs.truncate(basisJson));
             return false;
         }
         return true;

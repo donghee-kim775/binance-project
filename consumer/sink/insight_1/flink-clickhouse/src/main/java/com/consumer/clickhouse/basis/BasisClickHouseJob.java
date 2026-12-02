@@ -51,6 +51,13 @@ public class BasisClickHouseJob {
                 .setParallelism(PARALLELISM);
 
         // 4. ClickHouse에 묶어서 넣는다
+        // sinkTo
+        // ㄴ implements Sink
+        //    ㄴ @override Sink.creatorWriter {return SinkWriter}
+        //       ㄴ implements SinkWriter
+        //          ㄴ @override write 
+        //          ㄴ @override flush
+        //          ㄴ @override close
         rows.sinkTo(new ClickHouseBasisSink(clickHouseUrl, user, password))
                 .name("clickhouse.basis")
                 .uid("clickhouse.basis")

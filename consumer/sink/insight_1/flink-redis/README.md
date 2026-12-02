@@ -4,9 +4,10 @@
 
 ```text
 binance.analytics.crypto.basis ──> parse.basis ──> redis.latest ──> Redis
-  (kstreams-basis, exactly-once)     symbol ·         Lua 한 번:       latest:usdm:<심볼>:basis   hash {event_time, json}
-  심볼당 초당 1건                    event_time       비교 → 저장       latest:usdm:basis:symbols  set
-                                     (원문 유지)      → 심볼 등록       pubsub:usdm:basis          채널 → 대시보드 WebSocket
+  (kstreams-basis, exactly-once)     symbol ·         Lua 한 번:       latest:usdm:<심볼>:basis   hash {event_time, basis_time, json}
+  심볼당 초당 1건                    event_time ·     비교 → 저장       latest:usdm:basis:symbols  set
+                                     basis_time       → 심볼 등록       pubsub:usdm:basis          채널 → 대시보드 WebSocket
+                                     (원문 유지)
                                                       → PUBLISH
 ```
 
@@ -33,19 +34,30 @@ Kafka 밖으로 쓰는 sink라 어느 엔진이든 exactly-once 범위 밖이다
 1. `write`가 레코드마다 **동기로** Redis에 쓴다.
 2. 체크포인트(10초)가 끝나면 그때 Kafka offset을 커밋한다. 그래서 커밋된 offset까지는 항상 Redis에 들어가 있다.
 3. 커밋 전에 죽으면, 재시작 후 마지막 체크포인트부터 **다시 쓴다.**
-4. Lua가 저장된 `event_time`보다 **클 때만** 쓰고 PUBLISH한다. 다시 쓴 값(같은 `event_time`)과 늦게 온 값(작은 `event_time`)은 무시된다.
+4. Lua가 **(event_time, basis_time) 순서로** 저장된 값보다 클 때만 쓰고 PUBLISH한다. ClickHouse `ReplacingMergeTree(basis_time) ORDER BY (symbol, event_time)`와 같은 규칙이라 두 저장소가 같은 값을 갖는다.
 
 ```lua
-local stored = redis.call('HGET', KEYS[1], 'event_time')
-if stored and tonumber(stored) >= tonumber(ARGV[1]) then return 0 end
-redis.call('HSET', KEYS[1], 'event_time', ARGV[1], 'json', ARGV[2])
+local stored_event = tonumber(redis.call('HGET', KEYS[1], 'event_time') or '-1')
+local stored_basis = tonumber(redis.call('HGET', KEYS[1], 'basis_time') or '-1')
+local event_time, basis_time = tonumber(ARGV[1]), tonumber(ARGV[5])
+if event_time < stored_event or (event_time == stored_event and basis_time <= stored_basis) then return 0 end
+redis.call('HSET', KEYS[1], 'event_time', ARGV[1], 'basis_time', ARGV[5], 'json', ARGV[2])
 redis.call('SADD', KEYS[2], ARGV[3])
 redis.call('PUBLISH', ARGV[4], ARGV[2])
 return 1
 ```
 
+| 들어온 값 | 결과 | 이유 |
+| --- | --- | --- |
+| 새 이벤트 (event_time 큼) | 반영 | 최신값 |
+| 같은 레코드 재전송 (둘 다 같음) | 무시 | 멱등 (Flink 재시작 재처리) |
+| 늦게 온 옛 이벤트 (event_time 작음) | 무시 | 순서 보호 (화면이 뒤로 가지 않음) |
+| 같은 event_time을 다시 계산 (basis_time 큼) | 반영 | 버그 수정 후 재처리한 값이 화면에도 반영 (ClickHouse와 같음) |
+
+- **basis_time을 키가 아니라 2차 비교(버전)로만 쓰는 이유:** 같은 이벤트를 다시 계산하면 basis_time이 새로 찍힌다. 키에 넣으면 같은 이벤트가 다른 키로 남아 멱등이 깨진다.
+
 - **왜 Lua인가:** `HGET` → 비교 → `HSET`을 클라이언트에서 나눠 하면, 두 writer가 동시에 쓸 때 옛 값이 새 값을 덮을 수 있다. Lua는 Redis 안에서 한 번에(원자적으로) 돈다.
-- **실측 (2026-11-28, 테스트 키):** 100 → 1(저장), 같은 100 → 0, 옛 90 → 0, 새 110 → 1. 저장된 값은 110.
+- **실측 (2026-12-01, 테스트 키):** 새 이벤트 E=100,b=600 → 1 / 같은 레코드 재전송 → 0 / 늦은 E=95,b=999 → 0 / 같은 E 재계산 b=900 → 1 / 같은 E 더 옛 계산 b=700 → 0. basis_time이 없는 옛 형식 값 위에도 같은 E면 새 값이 이긴다.
 - 체크포인트 모드는 `AT_LEAST_ONCE`다. 어차피 외부 sink라 정확히 한 번은 안 되고, barrier 정렬을 기다리지 않아 가볍다.
 
 ## 동작
@@ -55,7 +67,7 @@ return 1
 | 읽기 | `read_committed` (kstreams-basis가 abort한 트랜잭션의 basis를 쓰지 않는다). 커밋이 없으면 LATEST부터 |
 | 병렬도 | 1. 입력이 심볼 수 × 1/s(지금 6/s)라 하나로 충분하다 |
 | 체크포인트 | `s3://binance/flink/analytics/flink-basis-redis/` (10초, `upgradeMode: savepoint`) |
-| metric | `basisRedisBroken`(깨진 JSON), `redisWritten`(반영), `redisStale`(같거나 옛 `event_time`이라 무시) |
+| metric | `basisRedisBroken`(깨진 JSON · 필드 없음), `redisWritten`(반영), `redisStale`(`(event_time, basis_time)`이 저장된 값 이하라 무시) |
 | Redis 주소 | env `REDIS_HOST` · `REDIS_PORT` (`redis.binance-storage.svc:6379`) |
 
 ## 배포
