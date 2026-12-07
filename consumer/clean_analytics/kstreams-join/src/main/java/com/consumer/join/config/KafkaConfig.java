@@ -28,7 +28,7 @@ public final class KafkaConfig {
         kafkaProperties.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, env("KAFKA_BOOTSTRAP_SERVERS", "localhost:19090"));
 
         // exactly-once (트랜잭션). 입력은 자동으로 read_committed로 읽는다 (clean을 EOS로 쓰는 쪽의 중단된 트랜잭션을 보지 않는다)
-        //  - Flink basis job은 sink가 at-least-once다. 재시작 때 basis가 한 번 더 쓰일 수 있다 (비교할 때 차이 중 하나)
+        //  ㄴ 자동 설정 : kafkaProperties.put(StreamsConfig.consumerPrefix(ConsumerConfig.ISOLATION_LEVEL_CONFIG), "read_uncommitted");
         kafkaProperties.put(StreamsConfig.PROCESSING_GUARANTEE_CONFIG, StreamsConfig.EXACTLY_ONCE_V2);
 
         // 스레드 수. task(= 파티션 3개, spot · mark가 한 task로 묶임)를 이 pod 안 스레드와 다른 pod가 나눠 가진다
