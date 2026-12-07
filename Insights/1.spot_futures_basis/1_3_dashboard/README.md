@@ -5,7 +5,7 @@
 ```text
 kstreams-basis ──> binance.analytics.crypto.basis ──┬─> flink-redis (Flink) ──> Redis ──┬─ latest:… (hash) ──┐
                                                     │                                   └─ pubsub:… (채널) ──┤
-                                                    └─> ClickHouse Kafka 엔진 ──> binance.basis ──────────────┤
+                                                    └─> flink-clickhouse (Flink) ──> binance.basis ──────────┤
                                                                                                              ▼
                                                                          basis-dashboard (FastAPI) ──WebSocket──> 브라우저
 ```

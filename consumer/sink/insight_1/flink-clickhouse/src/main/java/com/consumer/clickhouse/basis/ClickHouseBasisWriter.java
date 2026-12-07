@@ -30,7 +30,7 @@ import com.consumer.clickhouse.basis.model.BasisRow;
  *   merge가 밀리고 "Too many parts" 오류가 난다. 초당 수 건 ~ 수천 건(따라잡기)을 1초 · 500건 단위로 묶는다.
  *
  * 컬럼 변환은 Java가 아니라 ClickHouse가 한다: INSERT INTO binance.basis SELECT … FROM input('message String').
- *   SELECT 식은 Kafka 엔진 MV(basis_mv)와 같다 → 어느 경로로 들어와도 같은 행이 된다. 바꾸면 basis.sql과 같이 바꾼다.
+ *   JSON → 컬럼 변환은 ClickHouse SQL이 한다 (Java에서 컬럼을 다시 짜지 않는다). 컬럼을 바꾸면 basis.sql과 같이 바꾼다.
  *
  * 멱등: 테이블이 ReplacingMergeTree(basis_time) ORDER BY (symbol, event_time)라, 재시작으로 같은 basis를 다시 넣어도
  *   merge 때 한 건이 된다. merge 전에는 두 건이 보일 수 있어 조회는 FINAL로 한다 (대시보드 /api/history가 그렇게 한다).
@@ -44,7 +44,7 @@ class ClickHouseBasisWriter implements SinkWriter<BasisRow> {
     static final int MAX_BATCH_ROWS = 500;          // 이만큼 모이면 바로 넣는다 (밀린 데이터를 따라잡을 때)
     static final long FLUSH_INTERVAL_MS = 1_000;    // 덜 모여도 1초마다 넣는다 (평소 초당 수 건이라 대부분 이쪽)
 
-    // basis_mv와 같은 변환 (database/clickhouse/table/basis.sql 3번). message = BasisSignal JSON 한 줄
+    // BasisSignal JSON 한 줄(message) → basis 컬럼 (database/clickhouse/table/basis.sql 1번 테이블)
     // FROM input('message String') : ClickHouse 의 테이블 함수
     // FORMAT JSONAsString : Writer 는 버퍼에 모은 원본 JSON을 줄바꿈으로 이어서 HTTP POST 본문으로 보냄
     static final String INSERT_SQL = """
@@ -126,7 +126,7 @@ class ClickHouseBasisWriter implements SinkWriter<BasisRow> {
     private void scheduleFlush() {
         long nextTime = timerService.getCurrentProcessingTime() + FLUSH_INTERVAL_MS;
 
-        timerService.registerTimer(nextTime, ignored -> {   // ignored 는 람다안에서 아무것도 안쓰임.
+        timerService.registerTimer(nextTime, ignored -> {   // = ProcessingTimeCallback.onProcessingTime. 예약 시각(ignored)은 쓰지 않는다  [스레드] 태스크 스레드(mailbox)
             insertBuffer();
             scheduleFlush();
         });

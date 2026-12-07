@@ -21,7 +21,7 @@ flink-redis/
     ├── common/KafkaIO.java          # KafkaSource (read_committed, 커밋 없으면 LATEST)
     └── basis/
         ├── BasisRedisJob.java       # main(): source → parse → sink
-        ├── BasisUpdateParser.java   # JSON → BasisUpdate(symbol, event_time, 원문). 깨지면 버림
+        ├── BasisUpdateParser.java   # JSON → BasisUpdate(symbol, event_time, basis_time, 원문). 깨지면 버림
         ├── RedisLatestSink.java     # Sink V2. subtask마다 writer를 만든다
         ├── RedisLatestWriter.java   # Jedis + Lua(EVALSHA). 멱등 쓰기
         └── model/BasisUpdate.java
@@ -76,8 +76,8 @@ return 1
 kubectl apply -f Infra/Redis/redis.yaml                                  # Redis가 먼저
 
 cd consumer/sink/insight_1/flink-redis
-docker build -t kimdonghee125/flink-redis:0.0.1 .
-docker push kimdonghee125/flink-redis:0.0.1
+docker build -t kimdonghee125/flink-redis:0.0.2 .
+docker push kimdonghee125/flink-redis:0.0.2
 kubectl apply -f deploy/redis-sink.yaml
 
 kubectl get flinkdeployment flink-basis-redis -n binance-processing      # RUNNING / STABLE
@@ -87,5 +87,6 @@ kubectl exec -n binance-storage deploy/redis -- redis-cli SMEMBERS latest:usdm:b
 ## 지금 단순화한 것
 
 - **테스트 코드가 없다.** Lua 멱등은 실제 Redis에 테스트 키로 확인했다. Flink 연산자 테스트(`MiniCluster`, Testcontainers Redis)는 아직 없다.
-- **이력은 쓰지 않는다.** 30분 그래프 · 지연 p50은 ClickHouse Kafka 엔진이 같은 토픽을 따로 읽어 쌓는다 ([../clickhouse-kafka-engine/](../clickhouse-kafka-engine/)).
+- **이력은 쓰지 않는다.** 30분 그래프 · 지연 p50은 [flink-clickhouse](../flink-clickhouse/)가 같은 토픽을 따로 읽어 ClickHouse에 쌓는다.
+- Redis가 재시작되면 올려 둔 Lua 스크립트가 사라져 `EVALSHA`가 `NOSCRIPT`로 실패한다. 지금은 job 재시작 → 생성자에서 `scriptLoad`로 복구한다 (그 자리에서 다시 올리는 처리는 없다).
 - 과열 알림 발송(notifier)은 아직 없다.

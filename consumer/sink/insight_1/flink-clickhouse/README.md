@@ -34,7 +34,7 @@ Kafka 밖으로 쓰는 sink라 정확히 한 번은 **테이블 쪽 멱등**으�
 3. 커밋 전에 죽으면 재시작 후 마지막 체크포인트부터 **다시 넣는다.**
 4. 테이블이 `ReplacingMergeTree(basis_time) ORDER BY (symbol, event_time)`라 같은 basis는 merge 때 한 건이 된다. merge 전에는 잠깐 두 건이 보일 수 있어, 조회는 `FINAL`로 한다(대시보드 `/api/history`가 그렇게 한다).
 
-**실측 (2026-11-29):** Kafka 엔진이 이미 넣은 12,086건 위에 이 job이 토픽 처음부터 같은 12,086건을 다시 넣었다(INSERT 26번, 6초).
+**실측 (2026-11-29):** 그때 쓰던 Kafka 엔진이 이미 넣은 12,086건 위에 이 job이 토픽 처음부터 같은 12,086건을 다시 넣었다(INSERT 26번, 6초).
 
 | | 건수 |
 | --- | --- |
@@ -45,7 +45,8 @@ Kafka 밖으로 쓰는 sink라 정확히 한 번은 **테이블 쪽 멱등**으�
 ## 설계 결정
 
 - **왜 묶어서 넣나:** ClickHouse는 INSERT 한 번마다 part를 하나 만든다. 한 건씩(초당 6번) 넣으면 part가 너무 많아져 merge가 밀리고 "Too many parts"가 난다. 평소에는 1초 묶음(약 6건), 따라잡을 때는 500건 묶음이 된다.
-- **왜 `INSERT … SELECT … FROM input()`인가:** JSON → 컬럼 변환을 Java에서 다시 짜지 않고, Kafka 엔진 MV(`basis_mv`)와 **같은 SQL**을 ClickHouse가 실행한다. 어느 경로로 들어와도 같은 행이 된다. 원문 JSON을 한 줄씩 보내기만 하면 된다 (`FORMAT JSONAsString`).
+- **왜 `INSERT … SELECT … FROM input()`인가:** JSON → 컬럼 변환을 Java에서 다시 짜지 않고 **SQL 한 곳**에 둔다. 원문 JSON을 줄바꿈으로 이어 HTTP body로 보내면 ClickHouse가 한 줄씩 `message`로 읽어(`FORMAT JSONAsString`) 컬럼으로 푼다. 예전 Kafka 엔진 MV(`basis_mv`)와 같은 SELECT라 옮길 때 행이 달라지지 않았다.
+- **왜 클라이언트에서 묶나 (async_insert가 아니라):** 보내는 쪽이 Flink 하나(병렬도 1)라 1초 동안 모으면 이미 전체 데이터가 한 묶음이 된다. 그리고 "flush가 끝나야 체크포인트 → offset 커밋" 순서를 코드로 보장한다. 보내는 쪽이 여러 개가 되면 서버에서 모으는 `async_insert` + `wait_for_async_insert=1`이 맞다.
 - **왜 처음 시작이 EARLIEST인가:** 이력은 빠짐없이 쌓는 게 목적이다(Redis 최신값과 다르다). 이미 들어간 행과 겹쳐도 멱등이라 안전하다.
 - **왜 HTTP + JDK HttpClient인가:** INSERT 하나만 하면 되어서 JDBC 드라이버나 커넥터를 넣지 않는다. 의존성이 Kafka 커넥터와 Jackson뿐이다.
 - **poison pill:** 묶음 안에 깨진 행이 하나라도 있으면 묶음 전체가 거절되고, 재시작해도 같은 행에서 또 실패한다. 그래서 `BasisRowParser`가 테이블 컬럼에 필요한 필드(문자열 6개, 숫자 10개, `alert_started`)를 미리 검사해 버린다.
@@ -84,11 +85,11 @@ kubectl exec -n binance-storage clickhouse-0 -- bash -c \
 | `basisClickHouseBroken` | 필드가 빠져 버린 건수 |
 | `clickhouseInserted` · `clickhouseBatches` | 넣은 행 수 · INSERT 요청 수 |
 
-## Kafka 엔진과의 관계
+## Kafka 엔진 대신 Flink sink
 
-[clickhouse-kafka-engine](../clickhouse-kafka-engine/)(`basis_queue` → `basis_mv`)과 **같은 일**을 한다. 둘 다 같은 테이블에 같은 SQL로 넣어서, 같이 돌려도 결과는 같다(멱등). 다만 같은 데이터를 두 번 넣는 셈이라 **하나만 돌리는 게 맞다.**
+처음에는 ClickHouse Kafka 엔진(`basis_queue` → `basis_mv`, DDL은 [basis.sql](../../../../database/clickhouse/table/basis.sql)에 주석으로 남김)으로 넣었다. 같은 테이블 · 같은 SQL이라 결과는 같고, 아래 이유로 **flink-clickhouse 하나만 남겼다.**
 
-| | Kafka 엔진 | flink-clickhouse |
+| | Kafka 엔진 (뺌) | flink-clickhouse (씀) |
 | --- | --- | --- |
 | 실행 | ClickHouse 안 (DDL만) | Flink job (코드 · 이미지 · 체크포인트) |
 | 묶음 · 커밋 | ClickHouse가 정함 | 500건 · 1초 · 체크포인트 직전 (코드로 조절) |
@@ -98,5 +99,6 @@ kubectl exec -n binance-storage clickhouse-0 -- bash -c \
 ## 지금 단순화한 것
 
 - **테스트 코드가 없다.** 실제 클러스터에서 위 실측으로 확인했다.
-- 실패한 INSERT는 재시도하지 않고 job을 재시작한다(마지막 체크포인트부터 다시). ClickHouse가 오래 내려가 있으면 그동안 job이 재시작을 반복한다.
+- 실패한 INSERT는 재시도하지 않고 job을 재시작한다(마지막 체크포인트부터 다시). ClickHouse가 오래 내려가 있으면 그동안 job이 재시작을 반복한다. 짧은 장애를 넘기려면 throw 전에 몇 번 재시도(backoff)를 넣는다.
+- 실패를 DLQ로 보내지 않는다. 이 자리의 실패는 대부분 ClickHouse · 네트워크 장애라 Kafka에서 다시 읽는 게 맞다. 데이터 문제는 앞의 `BasisRowParser.validate`에서 거른다 (나중에 DLQ를 둔다면 그 자리).
 - `close()`에서 남은 행을 넣지 않는다. 다음 실행이 체크포인트부터 다시 넣으므로 유실은 없다.

@@ -36,10 +36,17 @@ class RedisLatestWriter implements SinkWriter<BasisUpdate> {
 
     static final String SYMBOLS_KEY = "latest:usdm:basis:symbols";
     static final String CHANNEL = "pubsub:usdm:basis";
-
-    // KEYS[1] = latest:usdm:<심볼>:basis, KEYS[2] = 심볼 set
-    // ARGV[1] = event_time, ARGV[2] = json, ARGV[3] = 심볼, ARGV[4] = 채널, ARGV[5] = basis_time
-    //  - 저장된 basis_time이 없으면(이 규칙 전에 쓴 값) -1로 본다 → 같은 event_time이면 새 값이 이긴다
+    // KEYS
+    // KEYS[1] : 각 심볼별 최신 key
+    // KEYS[2] : symbol 목록 key
+    //
+    // -----------------------------------------------------------
+    // ARGV
+    // ARGV[1] : 1차 비교 값 - Record의 event_time (event 시각)
+    // ARGV[2] : Record.json 원본
+    // ARGV[3] : Record.심볼
+    // ARGV[4] : Pub/Sub 채널
+    // ARGV[5] : 2차 비교 값 - Record의 basis_time (계산 시각)
     static final String UPDATE_LATEST_LUA = """
             local stored_event = tonumber(redis.call('HGET', KEYS[1], 'event_time') or '-1')
             local stored_basis = tonumber(redis.call('HGET', KEYS[1], 'basis_time') or '-1')
@@ -61,12 +68,17 @@ class RedisLatestWriter implements SinkWriter<BasisUpdate> {
     private final Counter stale;      // (event_time, basis_time)이 저장된 값 이하라 무시한 건수 (재처리 · 중복 · 늦은 값)
 
     RedisLatestWriter(String redisHost, int redisPort, SinkWriterMetricGroup metricGroup) {
-        this.redis = new JedisPooled(redisHost, redisPort);
-        this.scriptSha = redis.scriptLoad(UPDATE_LATEST_LUA);
+        // Redis
+        this.redis = new JedisPooled(redisHost, redisPort); // 연결 및 Pool 생성
+        this.scriptSha = redis.scriptLoad(UPDATE_LATEST_LUA); // Script 올리기 => sha 값 돌려줌
+
+        // Metric
         this.written = metricGroup.counter("redisWritten");
         this.stale = metricGroup.counter("redisStale");
+        
         log.info("[redis] connected {}:{} script={}", redisHost, redisPort, scriptSha);
     }
+
 
     // [호출] Flink 런타임 — BasisUpdateParser가 낸 레코드마다
     @Override
@@ -74,7 +86,7 @@ class RedisLatestWriter implements SinkWriter<BasisUpdate> {
         Object updated = redis.evalsha(
                 scriptSha,
                 List.of(
-                        "latest:usdm:" + update.symbol() + ":basis",   // KEYS[1] 최신값 hash
+                        "latest:usdm:" + update.symbol() + ":basis",    // KEYS[1] 최신값 hash
                         SYMBOLS_KEY),                                   // KEYS[2] 심볼 set
                 List.of(
                         Long.toString(update.eventTime()),              // ARGV[1] 1차 비교 (이벤트 시각)
@@ -88,7 +100,6 @@ class RedisLatestWriter implements SinkWriter<BasisUpdate> {
             stale.inc();
         }
     }
-
     // [호출] Flink 런타임 — 체크포인트 직전 · 입력 끝. write가 이미 동기로 반영해서 따로 할 일이 없다
     @Override
     public void flush(boolean endOfInput) {

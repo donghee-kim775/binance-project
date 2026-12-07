@@ -11,13 +11,14 @@ import com.consumer.redis.common.KafkaIO;
  * Insight 1 serving sink. analytics basis → Redis 최신값 + Pub/Sub (Insights/1.spot_futures_basis/1_2_delivery_guarantee.md 4.2).
  *
  *   binance.analytics.crypto.basis ──> parse.basis ──> redis.latest ──> Redis  latest:usdm:<심볼>:basis (hash)
- *     (kstreams-basis, EOS)            (symbol,          (Lua: event_time       latest:usdm:basis:symbols (set)
- *                                       event_time)       더 클 때만)           pubsub:usdm:basis (채널) → 대시보드
+ *     (kstreams-basis, EOS)            (symbol,          (Lua: (event_time,     latest:usdm:basis:symbols (set)
+ *                                       event_time,       basis_time)이          pubsub:usdm:basis (채널) → 대시보드
+ *                                       basis_time)       더 클 때만)
  *
- * 이력(30분 그래프 · 지연 p50)은 이 job이 아니라 ClickHouse Kafka 엔진이 쌓는다 (database/clickhouse/table/basis.sql).
+ * 이력(30분 그래프 · 지연 p50)은 이 job이 아니라 flink-clickhouse가 ClickHouse에 쌓는다.
  *
  * 전달 보장: at-least-once + 멱등. Kafka 밖으로 쓰는 sink라 어느 엔진이든 exactly-once 범위 밖이다.
- *   체크포인트가 끝나야 offset이 커밋되고, 그 전에 죽으면 다시 쓴다 → Lua의 event_time 비교가 흡수한다.
+ *   체크포인트가 끝나야 offset이 커밋되고, 그 전에 죽으면 다시 쓴다 → Lua의 (event_time, basis_time) 비교가 흡수한다.
  */
 public class BasisRedisJob {
 
@@ -50,7 +51,14 @@ public class BasisRedisJob {
                 .uid("parse.basis")
                 .setParallelism(PARALLELISM);
 
-        // 4. Redis에 쓴다 (최신값 hash + 심볼 set + PUBLISH)
+        // 4. Redis
+        // sinkTo
+        // ㄴ implements Sink
+        //    ㄴ @override Sink.creatorWriter {return SinkWriter}
+        //       ㄴ implements SinkWriter
+        //          ㄴ @override write 
+        //          ㄴ @override flush
+        //          ㄴ @override close
         updates.sinkTo(new RedisLatestSink(redisHost, redisPort))
                 .name("redis.latest")
                 .uid("redis.latest")

@@ -21,7 +21,7 @@ public final class KafkaIO {
     /**
      * 커밋된 offset부터 읽는다. 처음 실행이라 커밋이 없으면 **토픽의 맨 앞(보존 기간 안 전부)부터** 읽는다.
      *  - 이력 적재라 빠짐없이 쌓는 게 목적이다 (Redis 최신값은 지금부터면 되지만 이력은 아니다)
-     *  - 이미 다른 경로(Kafka 엔진 등)로 들어간 행과 겹쳐도 ReplacingMergeTree가 (symbol, event_time)으로 합친다
+     *  - 이미 들어간 행과 겹쳐도 ReplacingMergeTree가 (symbol, event_time)으로 합친다
      */
     public static KafkaSource<String> source(String topic, String groupId) {
         return KafkaSource.<String>builder()

@@ -14,7 +14,7 @@ import com.consumer.clickhouse.common.KafkaIO;
  *     (kstreams-basis, EOS)            (필드 검사)      (500건 · 1초 묶음       ReplacingMergeTree(basis_time)
  *                                                       INSERT … SELECT)      ORDER BY (symbol, event_time) = 멱등 키
  *
- * 같은 일을 하는 ClickHouse Kafka 엔진(basis_queue → basis_mv)과 변환 SQL이 같다. 둘 중 하나만 돌린다 (README "Kafka 엔진과의 관계").
+ * 처음에는 ClickHouse Kafka 엔진(basis_queue → basis_mv)으로 넣었다. 검사 · metric · 묶음을 코드로 다루려고 이 job으로 바꿨다 (README).
  *
  * 전달 보장: at-least-once + 멱등 = effectively-once. Kafka 밖으로 쓰는 sink라 정확히 한 번은 테이블 쪽 멱등으로 만든다.
  */

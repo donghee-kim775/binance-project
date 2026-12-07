@@ -25,14 +25,15 @@ flowchart LR
     B --> IF[fixed-rate Pods<br/>Active-Standby · replicas 1<br/>markPrice@1s]
     IV --> RAW[(Kafka<br/>binance.raw.*)]
     IF --> RAWM[(Kafka<br/>binance.raw.*.markprice)]
-    RAW --> D[dedup]
+    RAW --> D[dedup<br/>Kafka Streams · Flink]
     D --> CLEAN[(Kafka<br/>binance.clean.*)]
-    CLEAN --> F[Flink 분석 job]
+    CLEAN --> F[basis join · 통계<br/>Kafka Streams · Flink]
     RAWM -->|중복 없음 · dedup 생략| F
     F --> AN[(Kafka<br/>binance.analytics.*)]
-    AN --> CH[(ClickHouse)]
-    AN --> GW[Serving Gateway]
-    RD[(Redis<br/>최신값 캐시 · Pub/Sub)] <--> GW
+    AN -->|flink-clickhouse<br/>묶음 INSERT| CH[(ClickHouse<br/>이력)]
+    AN -->|flink-redis<br/>Lua 멱등 쓰기| RD[(Redis<br/>최신값 · Pub/Sub)]
+    RD --> GW[Dashboard 앱<br/>FastAPI Gateway]
+    CH --> GW
     GW -->|WebSocket push| UI[Real-time Dashboard]
 ```
 
@@ -40,10 +41,11 @@ flowchart LR
 | --- | --- |
 | Ingestion Pod | Binance WSS 구독 → envelope로 감싸 Kafka raw 토픽에 발행. product + 심볼(또는 섹터) 단위로 Pod 분리 |
 | Kafka (Strimzi, KRaft) | 이벤트 버퍼·전달·재처리. `raw` → `clean` → `analytics` 3단계 토픽 |
-| Flink | dedup, 스트림 조인(basis 등), 실시간 지표 계산 |
+| Kafka Streams · Flink | dedup, 스트림 조인(basis 등), 실시간 지표 계산. 같은 일을 두 엔진으로 만들어 비교한다 (Kafka 안 계산은 exactly-once) |
+| Flink sink | analytics 결과를 Kafka 밖(Redis · ClickHouse)으로. at-least-once + 멱등 쓰기 |
 | ClickHouse | 대량 시계열 분석·조회 |
 | Redis | 서빙 계층의 최신값 캐시와 WebSocket fan-out(Pub/Sub) |
-| Serving Gateway | analytics 결과를 WebSocket으로 클라이언트에 push |
+| Serving Gateway | Redis 최신값 · Pub/Sub을 WebSocket으로 클라이언트에 push. 지금은 Insight 1 대시보드 앱(FastAPI)이 이 역할을 한다 |
 | Dashboard | 분석 결과 실시간 시각화 |
 
 ---
@@ -62,6 +64,7 @@ flowchart LR
 | 키와 파티션 | 키는 **심볼**. 조인할 토픽끼리 파티션 수를 맞춰 co-partitioning 보장 (crypto 3, stock 6) | [topic/plan.md](plan/topic/plan.md) |
 | 체크포인트 경로 | `s3://binance/flink/<계층>/<FlinkDeployment 이름>/<checkpoints\|savepoints\|ha>`. 계층은 job의 출력 단계, job을 나누면 이름으로 구분 (`flink-dedup-crypto`) | [storage/plan.md](plan/storage/plan.md) |
 | basis 조인 방식 | 윈도우 조인 대신 `KeyedCoProcessFunction`으로 최신 Spot mid를 state에 두고 markPrice가 올 때 계산 | [topic/insight_1_plan.md](plan/topic/insight_1_plan.md) |
+| Kafka 밖으로 쓰기 (sink) | **at-least-once + 멱등.** Redis는 Lua로 `(event_time, basis_time)`이 클 때만 쓰고, ClickHouse는 `ReplacingMergeTree(basis_time) ORDER BY (symbol, event_time)` + `FINAL` 조회. ClickHouse는 Flink에서 500건 · 1초씩 묶어 INSERT | [1_2_delivery_guarantee.md](Insights/1.spot_futures_basis/1_2_delivery_guarantee.md), [sink/insight_1](consumer/sink/insight_1/README.md) |
 | 서빙 | REST 폴링 대신 WebSocket push. 접속 직후 값은 Redis 캐시로, Gateway 간 fan-out은 Redis Pub/Sub | [servingapp/plan.md](servingapp/plan.md) |
 
 ### 수집 대상
@@ -102,8 +105,9 @@ Deployment 7개, Pod 11개, WebSocket 연결 27개로 구성된다. 심볼 선�
 │   ├── collector/         수집 앱 (Spring Boot). raw만 envelope로 감싸 발행
 │   ├── deploy/            Dockerfile, variable-rate / fixed-rate K8s 매니페스트, 설정→코드 매핑
 │   └── core/ app/ config/ 예전 목표 구조의 자리 (현재 미사용)
-├── Infra/                 Strimzi Kafka, Flink Operator, MinIO, ClickHouse 설치, Monitoring 정리
-├── Insights/              인사이트 카탈로그와 인사이트별 구현 계획·분석 노트북
+├── database/clickhouse/   ClickHouse 테이블 DDL (basis 이력, trades)
+├── Infra/                 Strimzi Kafka, Flink Operator, MinIO, ClickHouse, Redis 설치, Monitoring 정리
+├── Insights/              인사이트 카탈로그와 인사이트별 구현 계획 · 분석 노트북 · 대시보드 앱
 └── servingapp/            서빙 계층 설계와 POC
 ```
 
@@ -153,14 +157,17 @@ Deployment 7개, Pod 11개, WebSocket 연결 27개로 구성된다. 심볼 선�
 - [x] cert-manager + Flink Kubernetes Operator 설치 (Operator 1.16.1, webhook 끔, [Flink-Install](Infra/Flink-Install/README.md))
 - [x] MinIO 체크포인트 저장소 (분산 4노드, [MinIO](Infra/MinIO/README.md), 경로 규칙 [storage/plan.md](plan/storage/plan.md))
 - [x] Flink dedup job 배포 (raw → clean, `spot.crypto.bookticker` 경로 확인)
+- [x] Kafka Streams dedup · basis join (exactly_once_v2, [kstreams-dedup](consumer/raw_clean/kstreams-dedup/), [kstreams-join](consumer/clean_analytics/kstreams-join/)). 같은 일을 하는 Flink job([flink-dedup](consumer/raw_clean/flink-dedup/), [flink-join](consumer/clean_analytics/flink-join/))과 이름 · 출력을 맞춤
 - [ ] Schema Registry 도입 여부 결정 (Avro/Protobuf vs JSON)
 - [ ] 가격/수량 필드 decimal 타입 처리 정책 확정
 
 #### A-3. 저장 및 서빙
 
-- [ ] ClickHouse 공통 스키마(인사이트 결과 공용 테이블) 설계 및 적재 파이프라인
-- [ ] Redis 구성 (최신값 캐시, Pub/Sub fan-out)
-- [ ] Serving Gateway 구현 (WebSocket push, 접속 시 초기값, 심볼별 전송 간격 제어)
+- [x] ClickHouse 설치 ([ClickHouse](Infra/ClickHouse/README.md), namespace `binance-storage`)
+- [ ] ClickHouse 공통 스키마(인사이트 결과 공용 테이블) 설계 및 적재 파이프라인. 지금은 Insight 1 전용 `binance.basis`만 있음 ([basis.sql](database/clickhouse/table/basis.sql))
+- [x] Redis 구성 (최신값 캐시, Pub/Sub fan-out, [Redis](Infra/Redis/README.md))
+- [x] Kafka → Redis · ClickHouse sink (at-least-once + 멱등, [sink/insight_1](consumer/sink/insight_1/README.md))
+- [ ] Serving Gateway 구현 (WebSocket push, 접속 시 초기값, 심볼별 전송 간격 제어). WebSocket push · 접속 시 snapshot은 [Insight 1 대시보드 앱](Insights/1.spot_futures_basis/1_3_dashboard/README.md)에 있음. 공용 Gateway · 전송 간격 제어는 아직
 
 #### A-4. 대시보드
 
@@ -181,6 +188,10 @@ Deployment 7개, Pod 11개, WebSocket 연결 27개로 구성된다. 심볼 선�
 볼 지표와 붙이는 순서: [metrics.md](Infra/Monitoring/metrics.md) · Prometheus/Grafana 사용법: [Monitoring](Infra/Monitoring/README.md)
 
 - [x] raw 유입 vs Flink 처리 대시보드 ([binance-raw-ingest](Infra/Monitoring/dashboards/binance-raw-ingest/README.md)): Kafka 유입 · Flink 처리 속도, consumer lag (건수 · 초), lag 증가 속도. 전체와 파티션별. Kafka Exporter 기반 (2026-11-18)
+- [x] 노드 · pod 운영 상태 ([binance-cluster-health](Infra/Monitoring/dashboards/binance-cluster-health/README.md))
+- [x] 처리 파이프라인 비교 · basis join 비교 ([binance-processing-jobs](Infra/Monitoring/dashboards/binance-processing-jobs/README.md), [binance-basis-join](Infra/Monitoring/dashboards/binance-basis-join/README.md))
+- [x] Kafka Streams 파이프라인 raw → clean → analytics ([binance-kstreams-pipeline](Infra/Monitoring/dashboards/binance-kstreams-pipeline/README.md))
+- [ ] Flink sink metric을 Prometheus로 (`basisRedisBroken`, `clickhouseInserted` 등. 지금은 Flink Web UI에서만 보임)
 
 ### B. 인사이트별 구현
 
@@ -189,7 +200,7 @@ Deployment 7개, Pod 11개, WebSocket 연결 27개로 구성된다. 심볼 선�
 
 | Insight | ① 계획 문서화 | ② 스트림 구현 | ③ 저장 연동 | ④ 대시보드 |
 | --- | --- | --- | --- | --- |
-| 1-1. Spot-Futures Basis | [x] [구현 계획](Insights/1.spot_futures_basis/1_1_plan.md), [토픽 흐름](plan/topic/insight_1_plan.md) | [ ] | [ ] | [ ] |
+| 1-1. Spot-Futures Basis | [x] [구현 계획](Insights/1.spot_futures_basis/1_1_plan.md), [토픽 흐름](plan/topic/insight_1_plan.md), [전달 보장](Insights/1.spot_futures_basis/1_2_delivery_guarantee.md) | [x] [kstreams-join](consumer/clean_analytics/kstreams-join/) (Z · 상태 · 알림), [flink-join](consumer/clean_analytics/flink-join/) | [x] [Redis · ClickHouse sink](consumer/sink/insight_1/README.md) | [x] [basis 대시보드](Insights/1.spot_futures_basis/1_3_dashboard/README.md) |
 | 1-2. 선물 캘린더 스프레드 | [ ] | [ ] | [ ] | [ ] |
 | 1-3. 옵션 스트래들 매도 | [ ] | [ ] | [ ] | [ ] |
 | 3-1. 고래 거래 감지 | [ ] | [ ] | [ ] | [ ] |

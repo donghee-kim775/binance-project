@@ -59,6 +59,11 @@ analytics.basis.alert ─(read_committed)─▶ alert notifier ─▶ Redis SET 
         ◀──────────── at-least-once + 멱등 키 (symbol, event_time) ───────────▶
 ```
 
+> **구현하면서 바뀐 것 (2026-12):**
+> - serving consumer = Flink job [flink-redis](../../consumer/sink/insight_1/flink-redis/). Redis 가드는 `event_time` 하나가 아니라 **`(event_time, basis_time)` 튜플**로 비교한다 (같은 이벤트를 다시 계산한 값도 반영).
+> - ClickHouse 적재는 Kafka Engine 대신 Flink job [flink-clickhouse](../../consumer/sink/insight_1/flink-clickhouse/)로 바꿨다 (검사 · metric · 묶음을 코드로 다루려고). 테이블 · 멱등 키는 같다.
+> - 대시보드 앱: [1_3_dashboard](1_3_dashboard/).
+
 ### 4.1 바꿀 곳: kstreams-basis에 stats processor 추가
 
 새 앱을 만들지 않고 **basis와 같은 topology 안**에 둔다. 키가 이미 심볼이라 repartition이 없고, join과 통계가 같은 트랜잭션으로 커밋된다.
@@ -114,6 +119,8 @@ return 1
 
 ### 4.3 새로 만들 곳: ClickHouse (그래프 · 지연)
 
+> 구현은 아래 Kafka Engine 대신 Flink sink([flink-clickhouse](../../consumer/sink/insight_1/flink-clickhouse/), 500건 · 1초 묶음 INSERT)로 했다. 테이블 정의는 [basis.sql](../../database/clickhouse/table/basis.sql). 아래는 처음 설계 그대로 남긴다.
+
 ```sql
 -- 1. Kafka에서 읽는 테이블 (librdkafka의 isolation.level 기본값이 read_committed지만 명시해 둔다)
 CREATE TABLE basis_queue (... 필드 ...)
@@ -159,9 +166,9 @@ Kafka Streams에서는 커밋이 100ms라서 모든 consumer가 `read_committed`
 
 | 순서 | 작업 | 위치 |
 | --- | --- | --- |
-| 1 | `BasisStatsProcessor` + store `basis-stats`, 출력 필드 추가, alert 출력 | `consumer/clean_analytics/kstreams-join` |
-| 2 | 토픽 `binance.analytics.crypto.basis.alert` | `Infra/Kafka/Kafka-Topic/binance/analytics/crypto/` |
-| 3 | serving consumer (Redis Lua · Pub/Sub) | `servingapp/` |
-| 4 | ClickHouse `basis`, `basis_alert` 테이블 · Kafka Engine · MV | `Infra/ClickHouse/` |
+| 1 | `BasisStatsProcessor` + store `basis-stats`, 출력 필드 추가, alert 출력 → **완료**. alert는 별도 토픽 대신 basis 출력의 `alert_started` 필드 | `consumer/clean_analytics/kstreams-join` |
+| 2 | 토픽 `binance.analytics.crypto.basis.alert` → 아직 (notifier를 만들 때) | `Infra/Kafka/Kafka-Topic/binance/analytics/crypto/` |
+| 3 | serving consumer (Redis Lua · Pub/Sub) → **완료**: Flink job | `consumer/sink/insight_1/flink-redis` |
+| 4 | ClickHouse `basis` 테이블 → **완료**: Kafka Engine 대신 Flink sink. `basis_alert`는 아직 | `database/clickhouse/table/basis.sql`, `consumer/sink/insight_1/flink-clickhouse` |
 | 5 | alert notifier (Redis SET NX → Slack) | `servingapp/` 또는 별도 앱 |
 | 6 | 테스트: 같은 mark 두 번 → μ · σ · consecutive 그대로 / 재시작 → 알림 1회 / Redis에 옛 event_time → 무시 | 각 앱 `src/test` |

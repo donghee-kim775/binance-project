@@ -14,7 +14,7 @@ import com.consumer.redis.basis.model.BasisUpdate;
  *
  * 전달 보장: at-least-once. 체크포인트 직전에 flush가 불리는데, write가 이미 동기로 Redis에 반영하므로
  * 체크포인트(= Kafka offset 커밋)가 끝난 레코드는 항상 Redis에 들어가 있다. 재시작 때 다시 쓰이는 레코드는
- * Lua의 event_time 비교로 무시된다 (멱등).
+ * Lua의 (event_time, basis_time) 비교로 무시된다 (멱등).
  */
 public class RedisLatestSink implements Sink<BasisUpdate> {
 
