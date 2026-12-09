@@ -135,10 +135,10 @@ dedup state TTL은 1분이다 (두 pod 사이 도착 시차보다 넉넉하게).
 | --- | --- | --- | --- |
 | `binance.raw.spot.crypto.bookticker` | `BTCUSDT` | 3 | 24h |
 | `binance.clean.spot.crypto.bookticker` | `BTCUSDT` | 3 | 24h |
-| `binance.raw.usdm.crypto.markprice` | `BTCUSDT` | 3 | 3d |
+| `binance.raw.usdm.crypto.markprice` | `BTCUSDT` | 3 | 24h |
 | `binance.analytics.crypto.basis` | `BTCUSDT` | 3 | 7d |
 
-키에는 심볼만 넣는다. product와 자산 종류는 토픽 이름에 있다. 조인하는 두 토픽(clean bookticker, raw markprice)은 키와 파티션 수가 같아야 한다.
+키에는 심볼만 넣는다. product와 자산 종류는 토픽 이름에 있다. 조인하는 두 토픽(clean bookticker, raw markprice)은 키와 파티션 수가 같아야 하고, 보존(24h)도 같게 둔다 (재처리 구간을 맞추려고).
 
 ### 4.5 남은 이슈 / 다음 단계
 

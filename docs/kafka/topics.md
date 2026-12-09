@@ -41,7 +41,7 @@ ingestion pod ──> raw ──Flink dedup──> clean ──Flink 분석─�
 | `binance.raw.usdm.crypto.bookticker` | usdm-sov | 3 | 24h |
 | `binance.raw.usdm.crypto.aggtrade` | usdm-sov | 3 | 7d |
 | `binance.raw.usdm.crypto.depth` | usdm-sov | 3 | 6h |
-| `binance.raw.usdm.crypto.markprice` | markprice-usdm-sov | 3 | 3d |
+| `binance.raw.usdm.crypto.markprice` | markprice-usdm-sov | 3 | 24h |
 | `binance.raw.usdm.stock.bookticker` | usdm-optical, usdm-semi | 6 | 24h |
 | `binance.raw.usdm.stock.aggtrade` | usdm-optical, usdm-semi | 6 | 7d |
 | `binance.raw.usdm.stock.depth` | usdm-optical, usdm-semi | 6 | 6h |

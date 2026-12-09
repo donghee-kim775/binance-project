@@ -107,3 +107,63 @@ s3://binance/flink/<계층>/<FlinkDeployment 이름>/<checkpoints|savepoints|ha>
 
 - **감수하는 trade-off**
     - 실제 경로가 `binance/flink/clean/flink-dedup/ha/flink-dedup/`처럼 job 이름이 두 번 나온다. Flink가 붙이는 것이라 없앨 수 없다.
+
+---
+
+# 장기 보관 계층
+
+지금 데이터가 남는 곳은 둘이다.
+- **Kafka:** 브로커 디스크 5Gi에 맞춰 파티션당 32MiB, 세그먼트 16MiB로 제한한다([docs/kafka/settings.md](../../docs/kafka/settings.md)). 그래서 양이 많은 토픽(depth · bookTicker)은 토픽의 `retention.ms`보다 훨씬 먼저 지워진다.
+- **ClickHouse:** `binance.basis` 하나뿐이고 TTL이 7일이다([basis.sql](../../database/clickhouse/table/basis.sql)).
+
+그 결과 며칠 지난 raw 데이터로 재처리 · 백테스트를 하거나, 한 달 전 basis와 비교할 수 없다.
+
+## [고려 사항 5. Kafka · ClickHouse가 지운 뒤의 데이터를 어디에 둘 것인가]
+
+> 보존 기간이 지난 시장 데이터(raw · analytics)를 오래 남기려면 어느 계층을 늘리거나 새로 둘 것인가?
+
+**판단 기준**
+
+| 기준 | 묻는 것 |
+| --- | --- |
+| 다시 읽는 방식 | 같은 consumer 코드로 **다시 흘려보내기(replay)**인가, SQL로 **조회 · 집계**인가 |
+| 디스크 | 브로커 5Gi, ClickHouse PVC 10Gi, MinIO PVC 10Gi (모두 `local-path`) 중 어디에 쌓이나 |
+| 기존 코드 | 지금 job · 토픽 · 테이블을 고치는가, 옆에 더하는가 |
+| 운영 부담 | 새로 띄우고 관리해야 하는 것이 무엇인가 |
+
+- **선택 옵션**
+
+    a. **Kafka Tiered Storage (KIP-405)**: 닫힌 세그먼트를 MinIO로 내리고, 브로커 디스크에는 최근 것만 둔다
+    ⇒ consumer는 그대로 offset으로 읽어 replay가 된다. 코드 변경이 없고 토픽 `retention.ms`를 늘리기만 하면 된다
+    / SQL 조회가 안 된다(Kafka 로그 포맷 그대로). 원격 저장 플러그인(RSM)이 Kafka에 없어서 Strimzi 커스텀 이미지를 만들어야 한다. compacted 토픽에는 쓸 수 없다. 오래된 데이터를 읽을 때마다 브로커가 MinIO에서 가져오므로, 재처리할 때 브로커 부하가 커진다
+
+    b. **ClickHouse에 raw까지 적재 + TTL 연장**: `basis`처럼 raw · clean 토픽마다 테이블과 sink를 두고 TTL을 늘린다
+    ⇒ 이미 있는 경로(flink-clickhouse 방식)를 그대로 늘리면 된다. 바로 SQL로 조회되고 대시보드와 같은 엔진이다
+    / 서빙용 DB에 이력 저장까지 맡겨 계산과 저장이 한 pod(PVC 10Gi, 한 노드의 `local-path`)에 묶인다. 디스크가 차면 서빙도 같이 멈춘다. 토픽마다 테이블 DDL과 sink를 새로 짜야 한다. 다른 엔진(Spark 등)은 ClickHouse를 거쳐야 읽는다
+
+    c. **Iceberg 테이블 (MinIO 위, Flink sink)**: raw · analytics 토픽을 Flink가 Parquet + Iceberg 메타데이터로 MinIO에 쓴다
+    ⇒ 저장(MinIO)과 조회 엔진이 분리된다. ClickHouse(`icebergS3()`), Spark, Trino가 같은 테이블을 읽는다. Flink Iceberg sink는 **체크포인트 때 커밋**해서 exactly-once가 나온다. 스냅샷 단위 time travel과 스키마 변경을 지원한다. 지금 job 옆에 sink만 더한다
+    / 새로 관리할 것이 생긴다: 카탈로그(JDBC · REST · Hadoop 중 선택), 작은 파일 compaction, 스냅샷 만료. 커밋 간격이 체크포인트 간격에 묶여 체크포인트가 짧으면 작은 파일이 많아진다. replay는 Kafka offset이 아니라 Iceberg source(또는 배치 읽기)로 해야 해서, consumer 코드에 입력 경로가 하나 더 생긴다
+
+- **선택 : (미정)**
+
+    결정할 때 보는 것:
+    - 오래된 데이터를 **어떻게 다시 쓰려는가**.
+        - 같은 job에 다시 흘리는 것이 목적이면 a.
+        - 기간 조회 · 백테스트 · 여러 엔진에서 읽는 것이 목적이면 c.
+        - 조회 대상이 basis처럼 몇 개 테이블뿐이고 기간만 늘리면 되면 b.
+    - **유입량 실측**(README 체크리스트 A-5 "실제 유입량 측정 후 보존 기간·디스크 재계산"): 토픽별 하루 바이트를 알아야 MinIO 10Gi와 ClickHouse 10Gi로 며칠을 버티는지 계산할 수 있다. 아직 재지 않았다.
+    - a와 c는 같이 쓸 수 있다: Tiered Storage로 replay 기간을 늘리고, Iceberg로 조회용 이력을 둔다.
+
+- **감수하는 trade-off**
+    - (선택 후 작성)
+
+**c를 고르면 이어서 정할 것**
+
+| 정할 것 | 후보 | 메모 |
+| --- | --- | --- |
+| 카탈로그 | Hadoop(파일) · JDBC(Postgres) · REST(Polaris · Lakekeeper) | Hadoop 카탈로그는 띄울 것이 없지만, 원자적 커밋이 저장소의 rename에 기대므로 S3 계열에서는 권장되지 않는다 |
+| MinIO 경로 | `s3://binance/iceberg/<계층>/<테이블>/` | 고려 사항 1(엔진 이름을 맨 앞에)을 따르면 `flink/`가 아니라 `iceberg/`가 맞다. 쓰는 것은 Flink지만 읽는 엔진이 여럿인 **테이블**이기 때문이다 |
+| 대상 토픽 | trade · aggTrade · markPrice · analytics basis부터 | depth는 양이 가장 많고 재사용 가치가 낮아 뒤로 미룬다 |
+| 파티션 | `day(event_time)` + `symbol` | ClickHouse `basis`의 `PARTITION BY toDate(event_time)`와 같은 단위 |
+| 체크포인트 · 파일 크기 | 커밋 간격 ↔ 작은 파일 수 | compaction을 Flink 안에서 할지 별도 job으로 할지 |
