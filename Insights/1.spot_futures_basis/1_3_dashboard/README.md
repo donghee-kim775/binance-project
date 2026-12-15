@@ -1,6 +1,6 @@
 # Insight 1-3. basis 대시보드 애플리케이션
 
-[basis_dashboard_mock.png](../basis_dashboard_mock.png)를 실제 데이터로 띄운 웹 앱이다. 브라우저 주소: **http://203.250.35.217:30808** (dclabnode1의 외부 IP. `192.168.12.x`는 클러스터 내부망이라 PC에서 닿지 않는다. NodePort라 노드 4대 어디로 들어가도 같다)
+[basis_dashboard_mock.png](../basis_dashboard_mock.png)를 실제 데이터로 띄운 웹 앱이다. 브라우저 주소: **http://~~:30808** (dclabnode1의 외부 IP. `192.168.12.x`는 클러스터 내부망이라 PC에서 닿지 않는다. NodePort라 노드 4대 어디로 들어가도 같다)
 
 ```text
 kstreams-basis ──> binance.analytics.crypto.basis ──┬─> flink-redis (Flink) ──> Redis ──┬─ latest:… (hash) ──┐
