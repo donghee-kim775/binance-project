@@ -6,7 +6,7 @@
 # ClickHouse 읽기 전용 사용자(dashboard)의 비밀번호는 이 파일에 두지 않는다. README "설치" 순서로 Secret을 먼저 만든다:
 #   kubectl create secret generic clickhouse-dashboard -n binance-serving --from-literal=password='<비밀번호>'
 #
-# 브라우저 주소: http://203.250.35.217:30808 (dclabnode1 외부 IP. 192.168.12.x는 내부망이라 PC에서 안 닿는다)
+# 브라우저 주소: http://~~:30808 (dclabnode1 외부 IP. 192.168.12.x는 내부망이라 PC에서 안 닿는다)
 apiVersion: v1
 kind: Namespace
 metadata:
