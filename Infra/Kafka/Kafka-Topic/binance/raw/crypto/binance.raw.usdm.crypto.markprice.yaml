@@ -12,6 +12,7 @@ spec:
   replicas: 3       # 브로커 3대에 하나씩
   config:
     min.insync.replicas: 2       # 브로커 1대 장애까지 쓰기 유지 (producer acks=all과 짝)
-    retention.ms: 259200000      # 3일
+    retention.ms: 86400000       # 24h — basis join의 짝인 clean.spot.crypto.bookticker와 같게
+                                 #  (재처리로 basis를 다시 만들 수 있는 구간 = 두 입력이 겹치는 구간)
     cleanup.policy: delete       # 시계열 이벤트 — compaction 대상 아님
     compression.type: zstd       # envelope JSON 압축 (producer compression-type과 같게)

@@ -100,7 +100,7 @@ product  : spot / usdm
 | `binance.raw.usdm.crypto.bookticker` | usdm-sov | 심볼 | 3 | 24h |
 | `binance.raw.usdm.crypto.aggtrade` | usdm-sov | 심볼 | 3 | 7d |
 | `binance.raw.usdm.crypto.depth` | usdm-sov | 심볼 | 3 | 6h |
-| `binance.raw.usdm.crypto.markprice` | markprice-usdm-sov | 심볼 | 3 | 3d |
+| `binance.raw.usdm.crypto.markprice` | markprice-usdm-sov | 심볼 | 3 | 24h |
 | `binance.raw.usdm.stock.bookticker` | usdm-optical, usdm-semi | 심볼 | 6 | 24h |
 | `binance.raw.usdm.stock.aggtrade` | usdm-optical, usdm-semi | 심볼 | 6 | 7d |
 | `binance.raw.usdm.stock.depth` | usdm-optical, usdm-semi | 심볼 | 6 | 6h |
@@ -194,7 +194,7 @@ erDiagram
         string topic "binance.raw.usdm.crypto.markprice"
         string key "symbol"
         int partitions "3"
-        string retention "3d"
+        string retention "24h"
     }
     RAW_usdm_stock {
         string topics "binance.raw.usdm.stock.{bookticker,aggtrade,depth}"

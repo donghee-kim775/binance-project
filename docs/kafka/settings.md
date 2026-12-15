@@ -109,8 +109,16 @@ namespace binance-ingestion
 | `min.insync.replicas` | 2 | 브로커 1대 장애까지 쓰기 유지 |
 | `cleanup.policy` | `delete` | 시계열 이벤트라 키별 최신값만 남기는 compaction 대상이 아니다 |
 | `compression.type` | `zstd` | envelope JSON은 같은 필드 이름이 반복돼 압축률이 높다 |
-| `retention.ms` | 스트림별 6h~7d | 양이 많고 금방 가치가 떨어지는 depth·bookTicker는 짧게, 재처리 가치가 큰 trade는 길게 |
+| `retention.ms` | 스트림별 6h~7d | 양이 많고 금방 가치가 떨어지는 depth·bookTicker는 짧게, 재처리 가치가 큰 trade는 길게. **join 입력끼리는 같게** (아래) |
 | `message.timestamp.type` | `LogAppendTime` (Insight 1 토픽) | 브로커 적재 시각을 남겨 구간별 지연을 잰다 ([insight_1_plan.md](../../plan/topic/insight_1_plan.md)) |
+
+### join 입력 토픽의 보존
+
+join하는 토픽끼리는 `retention.ms`를 같게 둔다 (basis: `binance.clean.spot.crypto.bookticker` · `binance.raw.usdm.crypto.markprice` 둘 다 24h).
+
+- 실시간 join은 토픽이 아니라 state store(Spot 최신값, changelog로 복원)를 쓰므로 토픽 보존과 상관없다.
+- 처음부터 다시 돌리는 재처리는 두 입력이 겹치는 구간만 결과를 다시 만든다. 한쪽만 길게 두어도 그 구간은 늘지 않는다.
+- 시간을 같게 두어도 파티션당 용량 한도(`retention.bytes`)가 같으면 양이 많은 bookTicker가 먼저 잘린다. 그래서 용량은 토픽별로 양에 맞춰 나눈다 (4.1). 유입량을 재기 전이라 아직 브로커 기본값(32MiB)을 같이 쓴다.
 
 ### 파티션 수
 
@@ -160,6 +168,10 @@ kafka-clients 3.0부터 `acks=all`, `enable.idempotence=true`가 기본값이지
     ```text
     파티션 하나의 필요 용량 = 파티션 초당 유입량 × 원하는 보존 시간
     ```
+
+- **join 입력은 시간(`retention.ms`)은 같게, 용량(`retention.bytes`)은 토픽별로** 준다 ("join 입력 토픽의 보존"). 같은 32MiB면 시간을 맞춰도 실제 보존은 양이 많은 쪽이 짧아진다.
+    - markPrice: 심볼당 초당 1건이라 작게 줘도 24h가 남는다.
+    - bookTicker: raw 파티션 하나가 초당 약 1,700건(2026-11-28 dedup lag 측정 때, Active-Active 중복 포함)이다. 압축 후 한 건 100바이트로 가정하면 24h에 약 14GB라 브로커 디스크(5Gi)를 넘는다. 실측한 뒤 목표 시간을 디스크에 맞춰 줄이거나 디스크를 늘린다.
 
 ### 4.2 브로커가 노드별로 나뉘는지
 

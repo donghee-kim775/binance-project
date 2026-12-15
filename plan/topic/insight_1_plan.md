@@ -71,7 +71,7 @@ WSS(USD-M) ─> markprice-usdm-sov ×1 ─> binance.raw.usdm.crypto.markprice �
 | --- | --- | --- | --- | --- | --- | --- |
 | `binance.raw.spot.crypto.bookticker` | spot-sov pod | Flink job 1 | `BTCUSDT` | 3 | 24h | `binance/raw/crypto/` |
 | `binance.clean.spot.crypto.bookticker` | Flink job 1 | Flink job 2 | `BTCUSDT` | 3 | 24h | `binance/clean/crypto/` |
-| `binance.raw.usdm.crypto.markprice` | markprice-usdm-sov pod | Flink job 2 | `BTCUSDT` | 3 | 3d | `binance/raw/crypto/` |
+| `binance.raw.usdm.crypto.markprice` | markprice-usdm-sov pod | Flink job 2 | `BTCUSDT` | 3 | 24h | `binance/raw/crypto/` |
 | `binance.analytics.crypto.basis` | Flink job 2 | 대시보드, 알림 | `BTCUSDT` | 3 | 7d | `binance/analytics/crypto/` |
 
 yaml 위치는 [Infra/Kafka/Kafka-Topic/](../../Infra/Kafka/Kafka-Topic/) 기준이다. 4개 토픽 모두 공통으로 아래 설정을 쓴다.
@@ -92,6 +92,7 @@ job 2에서 두 토픽을 같은 키로 조인하려면 아래 조건을 모두 
 | 두 토픽의 키 값이 같음 | 둘 다 심볼(`BTCUSDT`). product는 토픽 이름에 있으므로 키에 넣지 않는다 |
 | 두 토픽의 파티션 수가 같음 | 둘 다 3. **clean 토픽도 반드시 3으로 만든다** |
 | 같은 partitioner | 기본 partitioner 사용 |
+| 두 토픽의 보존이 같음 | 둘 다 24h. 실시간 join에는 상관없지만, 재처리로 basis를 다시 만들 수 있는 구간이 두 입력이 겹치는 구간이라 맞춘다 |
 
 > 초기 검토안은 키를 `spot:BTCUSDT`, `usdm:BTCUSDT`로 다르게 잡아 그대로는 조인이 안 됐다 (re-key 필요). 키를 심볼로 통일해 해결했다.
 
